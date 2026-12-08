@@ -47,6 +47,8 @@ models:
         account: my-storage-account
         # container: gobackup
         path: backups
+        # Whole-upload deadline in seconds; raise for large archives, or 0 to disable
+        timeout: 3600
         tenant_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
         client_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
         client_secret: xxxxxxxx
@@ -55,6 +57,7 @@ models:
         account: my-storage-account
         # container: gobackup
         path: backups
+        timeout: 3600
         sas: sv=2022-11-02&ss=b&srt=sco&sp=rwdlac&se=...&sig=...
     databases:
       dummy_test:

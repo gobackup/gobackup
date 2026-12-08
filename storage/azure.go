@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 // client_secret: xxxxxxxxxxxxxxxxx
 // # Auth option 2: Account or container SAS token (with or without leading ?)
 // sas: sv=2022-11-02&ss=b&srt=sco&sp=rwdlac&se=...&sig=...
+// # Whole-upload deadline in seconds (default 300). Increase for large archives, or 0 to disable.
 // timeout: 300
 type Azure struct {
 	Base
@@ -139,6 +141,12 @@ func (s *Azure) upload(fileKey string) (err error) {
 
 		progress := helper.NewProgressBar(logger, f)
 		if _, err = s.client.UploadStream(ctx, s.container, remotePath, progress.Reader, nil); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return progress.Errorf(
+					"Azure upload timed out after %s (file may be too large for this limit); increase `timeout` or set 0 to disable: %v",
+					s.timeout, err,
+				)
+			}
 			return progress.Errorf("Azure upload error: %v", err)
 		}
 		progress.Done(remotePath)
