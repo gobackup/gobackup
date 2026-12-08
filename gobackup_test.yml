@@ -42,13 +42,20 @@ models:
         path: backups
         access_key_id: xxxxxxxx
         secret_access_key: xxxxxxxxxxxx
-      azure:
+      azure_app:
         type: azure
         account: my-storage-account
         # container: gobackup
+        path: backups
         tenant_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
         client_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
         client_secret: xxxxxxxx
+      azure_sas:
+        type: azure
+        account: my-storage-account
+        # container: gobackup
+        path: backups
+        sas: sv=2022-11-02&ss=b&srt=sco&sp=rwdlac&se=...&sig=...
     databases:
       dummy_test:
         type: mysql
