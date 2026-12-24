@@ -89,10 +89,10 @@ func newBase(model config.ModelConfig, archivePath string, storageConfig config.
 	return
 }
 
-func new(model config.ModelConfig, archivePath string, storageConfig config.SubConfig) (Base, Storage) {
+func new(model config.ModelConfig, archivePath string, storageConfig config.SubConfig) (Base, Storage, error) {
 	base, err := newBase(model, archivePath, storageConfig)
 	if err != nil {
-		panic(err)
+		return base, nil, err
 	}
 
 	var s Storage
@@ -138,10 +138,10 @@ func new(model config.ModelConfig, archivePath string, storageConfig config.SubC
 	case "azure":
 		s = &Azure{Base: base}
 	default:
-		logger.Errorf("[%s] storage type has not implement.", storageConfig.Type)
+		return base, nil, fmt.Errorf("model: %s storages.%s has unsupported type: %q", model.Name, storageConfig.Name, storageConfig.Type)
 	}
 
-	return base, s
+	return base, s, nil
 }
 
 // run storage
@@ -149,7 +149,10 @@ func runModel(model config.ModelConfig, archivePath string, storageConfig config
 	logger := logger.Tag("Storage")
 
 	newFileKey := filepath.Base(archivePath)
-	base, s := new(model, archivePath, storageConfig)
+	base, s, err := new(model, archivePath, storageConfig)
+	if err != nil {
+		return err
+	}
 
 	logger.Info("=> Storage | " + storageConfig.Type)
 	err = s.open()
@@ -194,7 +197,10 @@ func Run(model config.ModelConfig, archivePath string) (err error) {
 // List return file list of storage
 func List(model config.ModelConfig, parent string) (items []FileItem, err error) {
 	if storageConfig, ok := model.Storages[model.DefaultStorage]; ok {
-		_, s := new(model, "", storageConfig)
+		_, s, err := new(model, "", storageConfig)
+		if err != nil {
+			return nil, err
+		}
 		err = s.open()
 		if err != nil {
 			return nil, err
@@ -226,8 +232,11 @@ func List(model config.ModelConfig, parent string) (items []FileItem, err error)
 
 func Download(model config.ModelConfig, fileKey string) (string, error) {
 	if storageConfig, ok := model.Storages[model.DefaultStorage]; ok {
-		_, s := new(model, "", storageConfig)
-		err := s.open()
+		_, s, err := new(model, "", storageConfig)
+		if err != nil {
+			return "", err
+		}
+		err = s.open()
 		if err != nil {
 			return "", err
 		}

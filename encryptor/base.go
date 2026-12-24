@@ -1,6 +1,8 @@
 package encryptor
 
 import (
+	"fmt"
+
 	"github.com/gobackup/gobackup/config"
 	"github.com/gobackup/gobackup/logger"
 	"github.com/spf13/viper"
@@ -36,8 +38,11 @@ func Run(archivePath string, model config.ModelConfig) (encryptPath string, err 
 	switch model.EncryptWith.Type {
 	case "openssl":
 		enc = NewOpenSSL(base)
-	default:
+	case "":
 		encryptPath = archivePath
+		return
+	default:
+		err = fmt.Errorf("Unsupported encrypt type: %s", model.EncryptWith.Type)
 		return
 	}
 
