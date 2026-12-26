@@ -2,6 +2,7 @@ package storage
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/textproto"
 	"os"
@@ -166,11 +167,33 @@ func (s *FTP) delete(fileKey string) error {
 	logger.Info("-> remove", remotePath)
 	if !strings.HasSuffix(fileKey, "/") {
 		// file
-		return s.client.Delete(remotePath)
+		err := s.client.Delete(remotePath)
+		// 550 means "not found" or "no access"
+		var ftpErr *textproto.Error
+		if errors.As(err, &ftpErr) && ftpErr.Code == ftp.StatusFileUnavailable && s.isMissing(remotePath) {
+			return nil
+		}
+		return err
 	}
 
 	// directory
 	return s.client.RemoveDir(remotePath)
+}
+
+// isMissing reports whether the file, or its directory inside s.path, is gone.
+func (s *FTP) isMissing(remotePath string) bool {
+	parent := path.Dir(remotePath)
+	entries, err := s.client.List(parent)
+	if err != nil {
+		return len(parent) > len(path.Clean(s.path)) && s.isMissing(parent)
+	}
+
+	for _, entry := range entries {
+		if path.Base(entry.Name) == path.Base(remotePath) {
+			return false
+		}
+	}
+	return true
 }
 
 // list files

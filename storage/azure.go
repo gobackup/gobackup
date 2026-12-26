@@ -10,6 +10,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
 
 	"github.com/gobackup/gobackup/helper"
@@ -160,7 +161,7 @@ func (s *Azure) delete(fileKey string) (err error) {
 	remotePath := filepath.Join(s.path, fileKey)
 	var ctx = context.Background()
 
-	if _, err = s.client.DeleteBlob(ctx, s.container, remotePath, nil); err != nil {
+	if _, err = s.client.DeleteBlob(ctx, s.container, remotePath, nil); err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
 		return fmt.Errorf("Azure failed to delete file %q, %v", remotePath, err)
 	}
 

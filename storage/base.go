@@ -34,6 +34,9 @@ type Storage interface {
 	open() error
 	close()
 	upload(fileKey string) error
+	// delete removes a file, or a directory when fileKey ends with `/`.
+	// It must return nil for a file that is already gone, otherwise the cycler
+	// tries it again on every run.
 	delete(fileKey string) error
 	list(parent string) ([]FileItem, error)
 	// download returns a URL for the given fileKey.
