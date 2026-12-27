@@ -60,7 +60,8 @@ func (m Model) Perform() (err error) {
 
 	defer func() {
 		if r := recover(); r != nil {
-			m.after()
+			// Report the panic as a failure, otherwise it counts as a success.
+			err = fmt.Errorf("panic: %v", r)
 		}
 
 		m.after()

@@ -86,8 +86,7 @@ func runModel(model config.ModelConfig, dbConfig config.SubConfig) (err error) {
 	case "firebird":
 		db = &Firebird{Base: base}
 	default:
-		logger.Warn(fmt.Errorf("model: %s databases.%s config `type: %s`, but is not implement", model.Name, dbConfig.Name, dbConfig.Type))
-		return
+		return fmt.Errorf("model: %s databases.%s has unsupported type: %q", model.Name, dbConfig.Name, dbConfig.Type)
 	}
 
 	logger.Infof("=> database | %v: %v", dbConfig.Type, base.name)
