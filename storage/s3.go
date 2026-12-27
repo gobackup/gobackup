@@ -333,7 +333,10 @@ func (s *S3) upload(fileKey string) (err error) {
 }
 
 func (s *S3) delete(fileKey string) (err error) {
-	remotePath := filepath.Join(s.path, fileKey)
+	remotePath, err := resolveRemotePath(s.path, fileKey)
+	if err != nil {
+		return err
+	}
 	input := &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(remotePath),
@@ -350,7 +353,10 @@ func (s *S3) delete(fileKey string) (err error) {
 
 // List the objects in the bucket with the prefix = parent
 func (s *S3) list(parent string) ([]FileItem, error) {
-	remotePath := filepath.Join(s.path, parent)
+	remotePath, err := resolveRemotePath(s.path, parent)
+	if err != nil {
+		return nil, err
+	}
 	continueToken := ""
 	var items []FileItem
 
@@ -373,6 +379,11 @@ func (s *S3) list(parent string) ([]FileItem, error) {
 		}
 
 		for _, object := range result.Contents {
+			// The prefix `backups` also matches keys in `backups-other/`
+			if confineRemoteKey(s.path, *object.Key) != nil {
+				continue
+			}
+
 			items = append(items, FileItem{
 				Filename:     *object.Key,
 				Size:         *object.Size,
@@ -392,6 +403,10 @@ func (s *S3) list(parent string) ([]FileItem, error) {
 
 // Get the object download URL by fileKey (include remote_path)
 func (s *S3) download(fileKey string) (string, error) {
+	if err := confineRemoteKey(s.path, fileKey); err != nil {
+		return "", err
+	}
+
 	input := &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(fileKey),

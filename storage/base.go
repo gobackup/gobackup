@@ -3,14 +3,71 @@ package storage
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/gobackup/gobackup/config"
 	"github.com/gobackup/gobackup/logger"
 	"github.com/spf13/viper"
 )
+
+func hasParentTraversal(raw string) bool {
+	normalized := strings.ReplaceAll(raw, "\\", "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveLocalPath(basePath, target string) (string, error) {
+	absBase, err := filepath.Abs(basePath)
+	if err != nil {
+		return "", err
+	}
+	absTarget, err := filepath.Abs(filepath.Join(absBase, target))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes storage path", target)
+	}
+	return absTarget, nil
+}
+
+func confineRemoteKey(basePath, fileKey string) error {
+	if fileKey == "" {
+		return fmt.Errorf("file key is empty")
+	}
+	if hasParentTraversal(fileKey) {
+		return fmt.Errorf("file key %q escapes storage path", fileKey)
+	}
+	cleanBase := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(basePath, "\\", "/")), "/")
+	if cleanBase == "" || cleanBase == "." {
+		return nil
+	}
+	cleanKey := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(fileKey, "\\", "/")), "/")
+	if cleanKey != cleanBase && !strings.HasPrefix(cleanKey, cleanBase+"/") {
+		return fmt.Errorf("file key %q escapes storage path %q", fileKey, basePath)
+	}
+	return nil
+}
+
+func resolveRemotePath(basePath, target string) (string, error) {
+	if hasParentTraversal(target) {
+		return "", fmt.Errorf("path %q escapes storage path", target)
+	}
+	remotePath := filepath.Join(basePath, target)
+	if err := confineRemoteKey(basePath, remotePath); err != nil {
+		return "", err
+	}
+	return remotePath, nil
+}
 
 // Base storage
 // When `archivePath` is a directory, `fileKeys` stores files in the `archivePath` with directory prefix

@@ -6,7 +6,6 @@ import (
 	"io/ioutil"
 	"os"
 	"path"
-	"path/filepath"
 
 	"github.com/gobackup/gobackup/helper"
 	"github.com/gobackup/gobackup/logger"
@@ -36,7 +35,10 @@ func (s *Local) upload(fileKey string) (err error) {
 		s.path = path.Join(s.model.WorkDir, s.path)
 	}
 
-	targetPath := path.Join(s.path, fileKey)
+	targetPath, err := resolveLocalPath(s.path, fileKey)
+	if err != nil {
+		return err
+	}
 	targetDir := path.Dir(targetPath)
 	if err := helper.MkdirP(targetDir); err != nil {
 		logger.Errorf("failed to mkdir %q, %v", targetDir, err)
@@ -51,7 +53,10 @@ func (s *Local) upload(fileKey string) (err error) {
 }
 
 func (s *Local) delete(fileKey string) (err error) {
-	targetPath := filepath.Join(s.path, fileKey)
+	targetPath, err := resolveLocalPath(s.path, fileKey)
+	if err != nil {
+		return err
+	}
 	logger.Info("Deleting", targetPath)
 
 	if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -63,7 +68,10 @@ func (s *Local) delete(fileKey string) (err error) {
 
 // List all files
 func (s *Local) list(parent string) ([]FileItem, error) {
-	remotePath := filepath.Join(s.path, parent)
+	remotePath, err := resolveLocalPath(s.path, parent)
+	if err != nil {
+		return nil, err
+	}
 	var items = []FileItem{}
 
 	files, err := ioutil.ReadDir(remotePath)
