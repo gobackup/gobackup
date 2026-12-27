@@ -180,7 +180,7 @@ func (s *SCP) delete(fileKey string) (err error) {
 
 	remotePath := path.Join(s.path, fileKey)
 	logger.Info("-> remove", remotePath)
-	rmCmd := "rm"
+	rmCmd := "rm -f"
 	if strings.HasSuffix(fileKey, "/") {
 		rmCmd = "rmdir"
 	}

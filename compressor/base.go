@@ -2,12 +2,11 @@ package compressor
 
 import (
 	"fmt"
-	"github.com/gobackup/gobackup/helper"
-	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/gobackup/gobackup/config"
+	"github.com/gobackup/gobackup/helper"
 	"github.com/gobackup/gobackup/logger"
 	"github.com/spf13/viper"
 )
@@ -94,11 +93,8 @@ func Run(model config.ModelConfig) (string, error) {
 		return "", err
 	}
 
-	// set workdir
-	if err := os.Chdir(filepath.Join(model.DumpPath, "../")); err != nil {
-		return "", fmt.Errorf("chdir to dump path: %s: %w", model.DumpPath, err)
-	}
-
+	// Avoid os.Chdir: it changes process-wide cwd and leaves the service
+	// in a deleted directory after Model.after() cleans up TempPath (#407).
 	archivePath, err := c.perform()
 	if err != nil {
 		return "", err

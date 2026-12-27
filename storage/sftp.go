@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -152,7 +153,7 @@ func (s *SFTP) delete(fileKey string) error {
 
 	remotePath := path.Join(s.path, fileKey)
 	logger.Info("-> remove", remotePath)
-	if err := s.client.Remove(remotePath); err != nil {
+	if err := s.client.Remove(remotePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 

@@ -2,10 +2,12 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,26 +69,56 @@ func (c *Cycler) run(storage Storage, fileKey string, fileKeys []string, keep in
 		return
 	}
 
+	var failed PackageList
 	for {
 		pkg := c.shiftByKeep(keep)
 		if pkg == nil {
 			break
 		}
 
+		isFailed := false
 		fk := pkg.FileKey
 		if len(pkg.FileKeys) != 0 && !strings.HasSuffix(fk, "/") {
 			fk += "/"
 		}
 		for _, k := range append(pkg.FileKeys, fk) {
+			// Names can repeat, depending on `filename_format`
+			if c.isInUse(k) {
+				logger.Warnf("Skip remove %s: a newer backup has the same name", k)
+				continue
+			}
+
 			// deletePackage() should handle directory case which has `/` suffix
 			err := deletePackage(k)
 			if err != nil {
 				logger.Warnf("Remove %s failed: %v", k, err)
+				// Only files are worth a retry, a directory left behind may hold files that are not ours
+				if len(pkg.FileKeys) == 0 || k != fk {
+					isFailed = true
+				}
 			} else {
 				logger.Info("Removed", k)
 			}
 		}
+
+		if isFailed {
+			failed = append(failed, *pkg)
+		}
 	}
+
+	// Back to the front as the oldest, so the next run tries them again
+	c.packages = append(failed, c.packages...)
+}
+
+// isInUse reports whether a package still in the list has this file or directory.
+func (c *Cycler) isInUse(key string) bool {
+	key = strings.TrimSuffix(key, "/")
+	for _, pkg := range c.packages {
+		if strings.TrimSuffix(pkg.FileKey, "/") == key || slices.Contains(pkg.FileKeys, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadRemote tries to load cycler state from remote storage first,
@@ -102,31 +134,24 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 		return
 	}
 
-	// For Local storage, read directly from the configured local path
+	// Local has no download URL, its state is a file in the storage path
 	if local, ok := storage.(*Local); ok {
-		localPath := local.path
-		if localPath == "" && local.viper != nil {
-			localPath = local.viper.GetString("path")
+		remoteData, err := os.ReadFile(filepath.Join(local.path, remoteStateKey))
+		if err == nil {
+			err = json.Unmarshal(remoteData, &c.packages)
 		}
-		if !filepath.IsAbs(localPath) {
-			localPath = filepath.Join(local.model.WorkDir, localPath)
-		}
-		stateFilePath := filepath.Join(localPath, remoteStateKey)
-		if helper.IsExistsPath(stateFilePath) {
-			remoteData, err := os.ReadFile(stateFilePath)
-			if err == nil && len(remoteData) > 0 {
-				if err := json.Unmarshal(remoteData, &c.packages); err == nil {
-					logger.Info("Loaded cycler state from remote storage")
-					c.isLoaded = true
-					c.save(cyclerFileName)
-					return
-				}
-				logger.Warnf("Failed to unmarshal remote cycler state: %v", err)
-			}
-		} else {
-			logger.Infof("Remote cycler state not found (%s), falling back to local", stateFilePath)
+		if err == nil {
+			logger.Info("Loaded cycler state from remote storage")
+			c.isLoaded = true
+			c.save(cyclerFileName)
+			return
 		}
 
+		if errors.Is(err, os.ErrNotExist) {
+			logger.Info("Remote cycler state not found, falling back to local")
+		} else {
+			logger.Warnf("Failed to read remote cycler state: %v, falling back to local", err)
+		}
 		c.load(cyclerFileName)
 		return
 	}

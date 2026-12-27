@@ -2,6 +2,7 @@ package compressor
 
 import (
 	"os/exec"
+	"path/filepath"
 
 	"github.com/gobackup/gobackup/helper"
 )
@@ -15,7 +16,8 @@ func (tar *Tar) perform() (archivePath string, err error) {
 
 	opts := tar.options()
 	opts = append(opts, filePath)
-	opts = append(opts, tar.name)
+	// -C scopes the archive root to TempPath without changing process cwd.
+	opts = append(opts, "-C", filepath.Dir(tar.model.DumpPath), tar.name)
 	archivePath = filePath
 
 	_, err = helper.Exec("tar", opts...)

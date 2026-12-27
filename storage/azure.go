@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
 
 	"github.com/gobackup/gobackup/helper"
@@ -23,10 +25,14 @@ import (
 // # Container name
 // container: gobackup
 // path: backups
-// # Authorization https://learn.microsoft.com/en-us/azure/developer/go/azure-sdk-authentication
+// # Auth option 1: App registration (Entra ID / service principal)
+// # https://learn.microsoft.com/en-us/azure/developer/go/azure-sdk-authentication
 // tenant_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 // client_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 // client_secret: xxxxxxxxxxxxxxxxx
+// # Auth option 2: Account or container SAS token (with or without leading ?)
+// sas: sv=2022-11-02&ss=b&srt=sco&sp=rwdlac&se=...&sig=...
+// # Whole-upload deadline in seconds (default 300). Increase for large archives, or 0 to disable.
 // timeout: 300
 type Azure struct {
 	Base
@@ -51,9 +57,31 @@ func (s *Azure) open() error {
 	}
 	s.path = s.viper.GetString("path")
 
+	var err error
+	sasToken := s.viper.GetString("sas")
+	if sasToken == "" {
+		sasToken = s.viper.GetString("account_sas")
+	}
+
+	if sasToken != "" {
+		// Prefer SAS when present; strip optional leading '?' like restic does.
+		if sasToken[0] == '?' {
+			sasToken = sasToken[1:]
+		}
+		serviceURL := fmt.Sprintf("%s?%s", s.getBucketURL(), sasToken)
+		s.client, err = azblob.NewClientWithNoCredential(serviceURL, nil)
+		if err != nil {
+			return fmt.Errorf("Invalid Azure SAS credentials: %w", err)
+		}
+		return nil
+	}
+
 	tenantId := s.viper.GetString("tenant_id")
 	clientId := s.viper.GetString("client_id")
 	clientSecret := s.viper.GetString("client_secret")
+	if tenantId == "" || clientId == "" || clientSecret == "" {
+		return fmt.Errorf("Azure auth required: set sas, or tenant_id + client_id + client_secret")
+	}
 
 	credential, err := azidentity.NewClientSecretCredential(tenantId, clientId, clientSecret, nil)
 	if err != nil {
@@ -114,6 +142,12 @@ func (s *Azure) upload(fileKey string) (err error) {
 
 		progress := helper.NewProgressBar(logger, f)
 		if _, err = s.client.UploadStream(ctx, s.container, remotePath, progress.Reader, nil); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return progress.Errorf(
+					"Azure upload timed out after %s (file may be too large for this limit); increase `timeout` or set 0 to disable: %v",
+					s.timeout, err,
+				)
+			}
 			return progress.Errorf("Azure upload error: %v", err)
 		}
 		progress.Done(remotePath)
@@ -127,7 +161,7 @@ func (s *Azure) delete(fileKey string) (err error) {
 	remotePath := filepath.Join(s.path, fileKey)
 	var ctx = context.Background()
 
-	if _, err = s.client.DeleteBlob(ctx, s.container, remotePath, nil); err != nil {
+	if _, err = s.client.DeleteBlob(ctx, s.container, remotePath, nil); err != nil && !bloberror.HasCode(err, bloberror.BlobNotFound) {
 		return fmt.Errorf("Azure failed to delete file %q, %v", remotePath, err)
 	}
 

@@ -62,6 +62,11 @@ func TestLocal_open_relative_path(t *testing.T) {
 	assert.True(t, fileExists(expectedPath))
 }
 
+func TestLocal_open_without_path(t *testing.T) {
+	local := &Local{Base: Base{model: config.ModelConfig{WorkDir: t.TempDir()}, viper: viper.New()}}
+	assert.NotNil(t, local.open())
+}
+
 func TestLocal_upload_file(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "local-test-upload-*")
 	assert.NoError(t, err)
@@ -138,6 +143,25 @@ func TestLocal_upload_chunks(t *testing.T) {
 	assert.True(t, fileExists(targetChunk2))
 }
 
+// With compression disabled the backup is a directory, database dumps are in its subdirectories.
+func TestLocal_upload_directory_tree(t *testing.T) {
+	dumpPath := filepath.Join(t.TempDir(), "db")
+	assert.NoError(t, os.MkdirAll(filepath.Join(dumpPath, "mysql", "app"), 0755))
+	assert.NoError(t, os.WriteFile(filepath.Join(dumpPath, "archive.tar"), []byte("archive"), 0644))
+	assert.NoError(t, os.WriteFile(filepath.Join(dumpPath, "mysql", "app", "app.sql"), []byte("dump"), 0644))
+
+	v := viper.New()
+	v.Set("path", t.TempDir())
+	base, err := newBase(config.ModelConfig{Name: "db"}, dumpPath, config.SubConfig{Viper: v})
+	assert.NoError(t, err)
+	local := &Local{Base: base}
+	assert.NoError(t, local.open())
+	assert.NoError(t, local.upload("db"))
+
+	assert.True(t, fileExists(filepath.Join(local.path, "db", "archive.tar")))
+	assert.True(t, fileExists(filepath.Join(local.path, "db", "mysql", "app", "app.sql")))
+}
+
 func TestLocal_upload_cycler_state_with_dummy_archive_path(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "local-test-state-*")
 	assert.NoError(t, err)
@@ -187,7 +211,8 @@ func TestLocal_delete(t *testing.T) {
 	dirPath := filepath.Join(tmpDir, "test_dir")
 	err = os.MkdirAll(dirPath, 0755)
 	assert.NoError(t, err)
-	err = os.WriteFile(filepath.Join(dirPath, "sub.txt"), []byte("sub"), 0644)
+	partPath := filepath.Join(dirPath, "part-000")
+	err = os.WriteFile(partPath, []byte("part"), 0644)
 	assert.NoError(t, err)
 
 	local := &Local{
@@ -201,9 +226,23 @@ func TestLocal_delete(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, fileExists(filePath))
 
-	err = local.delete("test_dir")
-	assert.NoError(t, err)
+	// Like the cycler does for a split backup: the parts first, then the directory
+	assert.NotNil(t, local.delete("test_dir/"))
+	assert.True(t, fileExists(partPath))
+	assert.NoError(t, local.delete("test_dir/part-000"))
+	assert.NoError(t, local.delete("test_dir/"))
 	assert.False(t, fileExists(dirPath))
+}
+
+// An entry without a file key must never remove the storage itself.
+func TestLocal_delete_empty_key(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "backup.tar")
+	assert.NoError(t, os.WriteFile(backup, []byte("backup"), 0644))
+
+	local := &Local{path: dir}
+	assert.NotNil(t, local.delete(""))
+	assert.True(t, fileExists(backup))
 }
 
 func TestLocal_list(t *testing.T) {
