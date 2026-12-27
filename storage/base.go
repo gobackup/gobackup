@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +14,7 @@ import (
 )
 
 // Base storage
-// When `archivePath` is a directory, `fileKeys` stores files in the `archivePath` with directory prefix
+// When `archivePath` is a directory, `fileKeys` stores all files in the `archivePath`, also in its subdirectories, with directory prefix
 type Base struct {
 	model       config.ModelConfig
 	archivePath string
@@ -63,17 +64,18 @@ func newBase(model config.ModelConfig, archivePath string, storageConfig config.
 	var keys []string
 	if fi, err := os.Stat(archivePath); err == nil && fi.IsDir() {
 		// NOTE: ignore err is not nil scenario here to pass test and should be fine
-		// 2022.12.04.07.09.47
-		entries, err := os.ReadDir(archivePath)
+		// Split:              2022.12.04.07.09.47/2022.12.04.07.09.47.tar.xz-000
+		// Without compressor: my_backup/archive.tar, my_backup/mysql/app/app.sql
+		err := filepath.WalkDir(archivePath, func(name string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			key, err := filepath.Rel(filepath.Dir(archivePath), name)
+			keys = append(keys, key)
+			return err
+		})
 		if err != nil {
 			return base, err
-		}
-		for _, e := range entries {
-			// Assume all entries are file
-			// 2022.12.04.07.09.47/2022.12.04.07.09.47.tar.xz-000
-			if !e.IsDir() {
-				keys = append(keys, filepath.Join(filepath.Base(archivePath), e.Name()))
-			}
 		}
 	}
 
@@ -92,10 +94,10 @@ func newBase(model config.ModelConfig, archivePath string, storageConfig config.
 	return
 }
 
-func new(model config.ModelConfig, archivePath string, storageConfig config.SubConfig) (Base, Storage) {
+func new(model config.ModelConfig, archivePath string, storageConfig config.SubConfig) (Base, Storage, error) {
 	base, err := newBase(model, archivePath, storageConfig)
 	if err != nil {
-		panic(err)
+		return base, nil, err
 	}
 
 	var s Storage
@@ -144,7 +146,7 @@ func new(model config.ModelConfig, archivePath string, storageConfig config.SubC
 		logger.Errorf("[%s] storage type has not implement.", storageConfig.Type)
 	}
 
-	return base, s
+	return base, s, nil
 }
 
 // run storage
@@ -152,7 +154,10 @@ func runModel(model config.ModelConfig, archivePath string, storageConfig config
 	logger := logger.Tag("Storage")
 
 	newFileKey := filepath.Base(archivePath)
-	base, s := new(model, archivePath, storageConfig)
+	base, s, err := new(model, archivePath, storageConfig)
+	if err != nil {
+		return err
+	}
 
 	logger.Info("=> Storage | " + storageConfig.Type)
 	err = s.open()
@@ -197,7 +202,10 @@ func Run(model config.ModelConfig, archivePath string) (err error) {
 // List return file list of storage
 func List(model config.ModelConfig, parent string) (items []FileItem, err error) {
 	if storageConfig, ok := model.Storages[model.DefaultStorage]; ok {
-		_, s := new(model, "", storageConfig)
+		_, s, err := new(model, "", storageConfig)
+		if err != nil {
+			return nil, err
+		}
 		err = s.open()
 		if err != nil {
 			return nil, err
@@ -229,8 +237,11 @@ func List(model config.ModelConfig, parent string) (items []FileItem, err error)
 
 func Download(model config.ModelConfig, fileKey string) (string, error) {
 	if storageConfig, ok := model.Storages[model.DefaultStorage]; ok {
-		_, s := new(model, "", storageConfig)
-		err := s.open()
+		_, s, err := new(model, "", storageConfig)
+		if err != nil {
+			return "", err
+		}
+		err = s.open()
 		if err != nil {
 			return "", err
 		}
@@ -240,4 +251,17 @@ func Download(model config.ModelConfig, fileKey string) (string, error) {
 	}
 
 	return "", fmt.Errorf("Storage %s not found", model.DefaultStorage)
+}
+
+// dirsOf returns the directories that hold the fileKeys, parents first.
+func dirsOf(fileKeys []string) (dirs []string) {
+	seen := map[string]bool{}
+	for _, key := range fileKeys {
+		for dir := filepath.Dir(key); dir != filepath.Dir(dir) && !seen[dir]; dir = filepath.Dir(dir) {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
 }

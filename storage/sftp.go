@@ -95,12 +95,11 @@ func (s *SFTP) upload(fileKey string) error {
 		// 2022.12.04.07.09.47/2022.12.04.07.09.47.tar.xz-000
 		fileKeys = s.fileKeys
 
-		remotePath := filepath.Join(s.path, fileKey)
-		remoteDir := filepath.Dir(remotePath)
-
 		// mkdir
-		if err := s.client.MkdirAll(remoteDir); err != nil {
-			return err
+		for _, dir := range dirsOf(fileKeys) {
+			if err := s.client.MkdirAll(filepath.Join(s.path, dir)); err != nil {
+				return err
+			}
 		}
 	} else {
 		// file

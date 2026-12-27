@@ -151,7 +151,8 @@ func (s *Azure) upload(fileKey string) (err error) {
 			return progress.Errorf("Azure upload error: %v", err)
 		}
 		progress.Done(remotePath)
-
+		// A directory can have many files, do not keep them all open
+		_ = f.Close()
 	}
 
 	return nil

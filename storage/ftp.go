@@ -103,18 +103,13 @@ func (s *FTP) mkdir(rpath string) error {
 	logger := logger.Tag("FTP")
 	_, err := s.client.GetEntry(rpath)
 	logger.Debugf("GetEntry %s: %v", rpath, err)
-	if err != nil {
-		if err.(*textproto.Error).Msg == "Can't check for file existence" {
-			if err := s.client.MakeDir(rpath); err != nil {
-				return err
-			} else {
-				return nil
-			}
-		} else {
-			return err
-		}
+
+	// The text of a 550 depends on the server
+	var ftpErr *textproto.Error
+	if errors.As(err, &ftpErr) && ftpErr.Code == ftp.StatusFileUnavailable {
+		return s.client.MakeDir(rpath)
 	}
-	return nil
+	return err
 }
 
 func (s *FTP) upload(fileKey string) error {
@@ -127,12 +122,11 @@ func (s *FTP) upload(fileKey string) error {
 		// 2022.12.04.07.09.47/2022.12.04.07.09.47.tar.xz-000
 		fileKeys = s.fileKeys
 
-		remotePath := filepath.Join(s.path, fileKey)
-		remoteDir := filepath.Dir(remotePath)
-
 		// mkdir
-		if err := s.mkdir(remoteDir); err != nil {
-			return err
+		for _, dir := range dirsOf(fileKeys) {
+			if err := s.mkdir(filepath.Join(s.path, dir)); err != nil {
+				return err
+			}
 		}
 	} else {
 		// file
@@ -155,6 +149,8 @@ func (s *FTP) upload(fileKey string) error {
 			return progress.Errorf("upload failed %v", err)
 		}
 		progress.Done(remotePath)
+		// A directory can have many files, do not keep them all open
+		_ = f.Close()
 	}
 
 	logger.Info("Store succeeded")

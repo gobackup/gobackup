@@ -65,14 +65,7 @@ func (s *WebDAV) upload(fileKey string) error {
 		// directory
 		// 2022.12.04.07.09.47/2022.12.04.07.09.47.tar.xz-000
 		fileKeys = s.fileKeys
-
-		remotePath := filepath.Join(s.path, fileKey)
-		remoteDir := filepath.Dir(remotePath)
-
-		// mkdir
-		if err := s.client.MkdirAll(remoteDir, 0644); err != nil {
-			return err
-		}
+		// WriteStream creates their directories
 	} else {
 		// file
 		// 2022.12.04.07.09.25.tar.xz
@@ -94,6 +87,8 @@ func (s *WebDAV) upload(fileKey string) error {
 			return progress.Errorf("upload failed %v", err)
 		}
 		progress.Done(remotePath)
+		// A directory can have many files, do not keep them all open
+		_ = f.Close()
 	}
 
 	logger.Info("Store succeeded")

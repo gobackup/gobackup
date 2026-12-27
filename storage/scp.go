@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,7 +135,7 @@ func (s *SCP) upload(fileKey string) error {
 		remotePath := filepath.Join(s.path, key)
 
 		// mkdir
-		if err := s.run(fmt.Sprintf("mkdir -p %s", filepath.Dir(remotePath))); err != nil {
+		if err := s.run(fmt.Sprintf("mkdir -p %s", s.shellPath(filepath.Dir(key)))); err != nil {
 			return err
 		}
 
@@ -146,6 +147,12 @@ func (s *SCP) upload(fileKey string) error {
 
 	logger.Info("Store succeeded")
 	return nil
+}
+
+// shellPath returns the remote path of a fileKey for use in a command.
+// The fileKey is quoted as in the scp client, s.path is not because it may start with `~`.
+func (s *SCP) shellPath(fileKey string) string {
+	return path.Join(s.path, strconv.Quote(fileKey))
 }
 
 func (s *SCP) up(localPath, remotePath string) error {
@@ -184,7 +191,7 @@ func (s *SCP) delete(fileKey string) (err error) {
 	if strings.HasSuffix(fileKey, "/") {
 		rmCmd = "rmdir"
 	}
-	if err := s.run(fmt.Sprintf("%s %s", rmCmd, remotePath)); err != nil {
+	if err := s.run(fmt.Sprintf("%s %s", rmCmd, s.shellPath(fileKey))); err != nil {
 		return err
 	}
 

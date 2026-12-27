@@ -323,6 +323,8 @@ func (s *S3) upload(fileKey string) (err error) {
 		}
 
 		progress.Done(result.Location)
+		// A directory can have many files, do not keep them all open
+		_ = f.Close()
 
 		if s.Service == "s3" {
 			logger.Info("=>", fmt.Sprintf("s3://%s/%s", s.bucket, remotePath))
