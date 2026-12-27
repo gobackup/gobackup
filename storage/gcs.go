@@ -123,6 +123,8 @@ func (s *GCS) upload(fileKey string) (err error) {
 			return progress.Errorf("GCS upload Writer.Close: %v", err)
 		}
 		progress.Done(remotePath)
+		// A directory can have many files, do not keep them all open
+		_ = f.Close()
 	}
 
 	return nil

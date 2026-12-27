@@ -80,7 +80,14 @@ func (c *Cycler) run(storage Storage, fileKey string, fileKeys []string, keep in
 		if len(pkg.FileKeys) != 0 && !strings.HasSuffix(fk, "/") {
 			fk += "/"
 		}
-		for _, k := range append(pkg.FileKeys, fk) {
+		// Files first, then their directories from the deepest one up
+		keys := slices.Clone(pkg.FileKeys)
+		for _, dir := range slices.Backward(dirsOf(pkg.FileKeys)) {
+			if dir+"/" != fk {
+				keys = append(keys, dir+"/")
+			}
+		}
+		for _, k := range append(keys, fk) {
 			// Names can repeat, depending on `filename_format`
 			if c.isInUse(k) {
 				logger.Warnf("Skip remove %s: a newer backup has the same name", k)
@@ -92,7 +99,7 @@ func (c *Cycler) run(storage Storage, fileKey string, fileKeys []string, keep in
 			if err != nil {
 				logger.Warnf("Remove %s failed: %v", k, err)
 				// Only files are worth a retry, a directory left behind may hold files that are not ours
-				if len(pkg.FileKeys) == 0 || k != fk {
+				if len(pkg.FileKeys) == 0 || !strings.HasSuffix(k, "/") {
 					isFailed = true
 				}
 			} else {
@@ -109,12 +116,18 @@ func (c *Cycler) run(storage Storage, fileKey string, fileKeys []string, keep in
 	c.packages = append(failed, c.packages...)
 }
 
-// isInUse reports whether a package still in the list has this file or directory.
+// isInUse reports whether a package still in the list has this file, or a file in this directory.
 func (c *Cycler) isInUse(key string) bool {
 	key = strings.TrimSuffix(key, "/")
+	dir := key + "/"
 	for _, pkg := range c.packages {
-		if strings.TrimSuffix(pkg.FileKey, "/") == key || slices.Contains(pkg.FileKeys, key) {
+		if strings.TrimSuffix(pkg.FileKey, "/") == key {
 			return true
+		}
+		for _, k := range pkg.FileKeys {
+			if k == key || strings.HasPrefix(k, dir) {
+				return true
+			}
 		}
 	}
 	return false
