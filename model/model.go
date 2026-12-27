@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/spf13/viper"
@@ -20,6 +21,10 @@ import (
 	"github.com/gobackup/gobackup/storage"
 )
 
+// performLock lets one model run at a time, whoever starts it (schedule or Web API).
+// All models share the temporary workdir, and after() removes it.
+var performLock sync.Mutex
+
 // Model class
 type Model struct {
 	Config config.ModelConfig
@@ -28,6 +33,13 @@ type Model struct {
 // Perform model
 func (m Model) Perform() (err error) {
 	logger := logger.Tag(fmt.Sprintf("Model: %s", m.Config.Name))
+
+	if !performLock.TryLock() {
+		logger.Info("Waiting for another backup to finish...")
+		performLock.Lock()
+	}
+	defer performLock.Unlock()
+
 	startTime := time.Now()
 	var archivePath string
 
