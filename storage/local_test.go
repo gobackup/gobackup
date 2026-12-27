@@ -514,3 +514,42 @@ func TestCycler_Local_retention_across_container_restart(t *testing.T) {
 	assert.Equal(t, "backup_2.tar.gz", persistedPackages[0].FileKey)
 	assert.Equal(t, "backup_3.tar.gz", persistedPackages[1].FileKey)
 }
+
+// Hosts that share a storage path, each with its own cycler directory, must not count or
+// delete the backups of another host.
+func TestCycler_Local_shared_path(t *testing.T) {
+	originalCyclerPath := cyclerPath
+	defer func() { cyclerPath = originalCyclerPath }()
+
+	storagePath := t.TempDir()
+	hosts := map[string]string{"a": t.TempDir(), "b": t.TempDir()}
+	backup := func(host, name string) {
+		cyclerPath = hosts[host]
+		archivePath := filepath.Join(t.TempDir(), host+name)
+		assert.NoError(t, os.WriteFile(archivePath, []byte("backup"), 0644))
+		v := viper.New()
+		v.Set("path", storagePath)
+		v.Set("keep", 2)
+		assert.NoError(t, runModel(config.ModelConfig{Name: "db"}, archivePath, config.SubConfig{Name: "s", Type: "local", Viper: v}))
+	}
+
+	// Both hosts have a list from before the state was saved in the storage
+	for _, host := range []string{"a", "b"} {
+		backup(host, "1")
+		assert.NoError(t, os.RemoveAll(filepath.Join(storagePath, remoteStatePath)))
+	}
+	for _, name := range []string{"2", "3", "4"} {
+		backup("a", name)
+		backup("b", name)
+	}
+
+	entries, err := os.ReadDir(storagePath)
+	assert.NoError(t, err)
+	names := []string{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	assert.Equal(t, []string{"a3", "a4", "b3", "b4"}, names)
+}

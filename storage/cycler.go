@@ -134,25 +134,30 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 		return
 	}
 
-	// Local has no download URL, its state is a file in the storage path
+	// Local has no download URL, its state is a file in the storage path.
+	// Only used without a list of our own, e.g. in a new container: hosts that share
+	// a storage path each keep their own backups.
 	if local, ok := storage.(*Local); ok {
-		remoteData, err := os.ReadFile(filepath.Join(local.path, remoteStateKey))
-		if err == nil {
-			err = json.Unmarshal(remoteData, &c.packages)
-		}
-		if err == nil {
-			logger.Info("Loaded cycler state from remote storage")
-			c.isLoaded = true
-			c.save(cyclerFileName)
+		c.load(cyclerFileName)
+		if len(c.packages) > 0 {
 			return
 		}
 
-		if errors.Is(err, os.ErrNotExist) {
-			logger.Info("Remote cycler state not found, falling back to local")
-		} else {
-			logger.Warnf("Failed to read remote cycler state: %v, falling back to local", err)
+		var packages PackageList
+		remoteData, err := os.ReadFile(filepath.Join(local.path, remoteStateKey))
+		if err == nil {
+			err = json.Unmarshal(remoteData, &packages)
 		}
-		c.load(cyclerFileName)
+		if err == nil {
+			logger.Info("Loaded cycler state from remote storage")
+			c.packages = packages
+			c.isLoaded = true
+			c.save(cyclerFileName)
+		} else if errors.Is(err, os.ErrNotExist) {
+			logger.Info("Remote cycler state not found")
+		} else {
+			logger.Warnf("Failed to read remote cycler state: %v", err)
+		}
 		return
 	}
 
