@@ -1,8 +1,12 @@
 package storage
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/longbridgeapp/assert"
@@ -100,5 +104,54 @@ func TestS3_download_confinement(t *testing.T) {
 	} {
 		_, err := s.download(bad)
 		assert.NotNil(t, err)
+	}
+}
+
+func TestS3_list_confinement(t *testing.T) {
+	keys := []string{
+		"backups/a.tar.gz",
+		"backups/2026/b.tar.gz",
+		"backups-other/secret.tar.gz",
+		"backups.txt",
+		"other/c.tar.gz",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
+		for _, key := range keys {
+			if strings.HasPrefix(key, r.URL.Query().Get("prefix")) {
+				fmt.Fprintf(w, "<Contents><Key>%s</Key><Size>1</Size><LastModified>2026-12-27T00:00:00.000Z</LastModified></Contents>", key)
+			}
+		}
+		fmt.Fprint(w, "</ListBucketResult>")
+	}))
+	defer server.Close()
+
+	for _, storagePath := range []string{"backups", "backups/", "./backups"} {
+		v := viper.New()
+		v.Set("bucket", "test-bucket")
+		v.Set("path", storagePath)
+		v.Set("endpoint", server.URL)
+		v.Set("access_key_id", "test")
+		v.Set("secret_access_key", "test")
+
+		s := &S3{Base: Base{viper: v}}
+		assert.NoError(t, s.open())
+
+		list := func(parent string) (names []string) {
+			items, err := s.list(parent)
+			assert.NoError(t, err)
+			for _, item := range items {
+				names = append(names, item.Filename)
+			}
+			return
+		}
+		assert.Equal(t, []string{"backups/a.tar.gz", "backups/2026/b.tar.gz"}, list("/"))
+		assert.Equal(t, []string{"backups/2026/b.tar.gz"}, list("2026"))
+
+		for _, bad := range []string{"..", "../other", "/../backups-other"} {
+			_, err := s.list(bad)
+			assert.NotNil(t, err)
+		}
 	}
 }

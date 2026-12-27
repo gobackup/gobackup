@@ -379,6 +379,11 @@ func (s *S3) list(parent string) ([]FileItem, error) {
 		}
 
 		for _, object := range result.Contents {
+			// The prefix `backups` also matches keys in `backups-other/`
+			if confineRemoteKey(s.path, *object.Key) != nil {
+				continue
+			}
+
 			items = append(items, FileItem{
 				Filename:     *object.Key,
 				Size:         *object.Size,
