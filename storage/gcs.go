@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,7 +114,9 @@ func (s *GCS) upload(fileKey string) (err error) {
 		defer f.Close()
 
 		progress := helper.NewProgressBar(logger, f)
-		object := s.client.Bucket(s.bucket).Object(remotePath).If(storage.Conditions{DoesNotExist: true})
+		// Replace an existing object, like the other storages do: the cycler state always has the same name.
+		// Without a precondition the client only retries when told to, which is safe as every try writes the same data.
+		object := s.client.Bucket(s.bucket).Object(remotePath).Retryer(storage.WithPolicy(storage.RetryAlways))
 		writer := object.NewWriter(ctx)
 
 		if _, err = io.Copy(writer, progress.Reader); err != nil {
@@ -171,6 +174,7 @@ func (s *GCS) list(parent string) ([]FileItem, error) {
 // Generate a sign URL for download
 func (s *GCS) download(fileKey string) (string, error) {
 	return s.client.Bucket(s.bucket).SignedURL(fileKey, &storage.SignedURLOptions{
+		Method:  http.MethodGet,
 		Expires: time.Now().Add(time.Hour * 1),
 	})
 }

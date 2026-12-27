@@ -157,6 +157,13 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 				remoteData, err := io.ReadAll(resp.Body)
 				if err == nil && len(remoteData) > 0 {
 					if err := json.Unmarshal(remoteData, &c.packages); err == nil {
+						// Earlier versions could write this file only once on GCS, so it can be outdated there
+						if _, ok := storage.(*GCS); ok && c.isOlderThan(cyclerFileName) {
+							logger.Info("Local cycler state is newer than the remote one")
+							c.packages = nil
+							c.load(cyclerFileName)
+							return
+						}
 						logger.Info("Loaded cycler state from remote storage")
 						c.isLoaded = true
 						// Also save to local for faster access next time
@@ -177,6 +184,16 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 
 	// Fall back to local state
 	c.load(cyclerFileName)
+}
+
+// isOlderThan reports whether the newest backup in the local state is newer than the ones in the list.
+func (c *Cycler) isOlderThan(cyclerFileName string) bool {
+	var local PackageList
+	data, err := os.ReadFile(cyclerFileName)
+	if err != nil || json.Unmarshal(data, &local) != nil || len(local) == 0 {
+		return false
+	}
+	return len(c.packages) == 0 || local[len(local)-1].CreatedAt.After(c.packages[len(c.packages)-1].CreatedAt)
 }
 
 func (c *Cycler) load(cyclerFileName string) {
