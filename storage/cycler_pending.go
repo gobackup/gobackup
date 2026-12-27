@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -27,21 +29,35 @@ func localFileFor(cyclerFileName, stateURL string) string {
 	return fmt.Sprintf("%s.%x.json", strings.TrimSuffix(cyclerFileName, ".json"), hash[:8])
 }
 
+// hasLocalFile reports whether there is a file from localFileFor for any place.
+func hasLocalFile(cyclerFileName string) bool {
+	name := strings.TrimSuffix(filepath.Base(cyclerFileName), ".json")
+	pattern := regexp.MustCompile("^" + regexp.QuoteMeta(name) + `\.[0-9a-f]{16}\.json$`)
+	files, _ := os.ReadDir(filepath.Dir(cyclerFileName))
+	return slices.ContainsFunc(files, func(file os.DirEntry) bool { return pattern.MatchString(file.Name()) })
+}
+
 // loadPending reads the pending packages that belong to a local state file.
 func loadPending(localFile string) *pendingState {
 	p := &pendingState{fileName: strings.TrimSuffix(localFile, ".json") + ".pending.json"}
+	p.addFromFile(p.fileName)
+	return p
+}
 
-	data, err := os.ReadFile(p.fileName)
+// addFromFile adds the packages listed in a file, if it exists.
+func (p *pendingState) addFromFile(fileName string) {
+	data, err := os.ReadFile(fileName)
 	if os.IsNotExist(err) {
-		return p
+		return
 	}
+	var packages PackageList
 	if err == nil {
-		err = json.Unmarshal(data, &p.packages)
+		err = json.Unmarshal(data, &packages)
 	}
 	if err != nil {
 		logger.Tag("Cycler").Warnf("Failed to load pending cycler state: %v", err)
 	}
-	return p
+	p.packages = append(p.packages, packages...)
 }
 
 // mergeInto returns packages with the pending ones added, oldest first.

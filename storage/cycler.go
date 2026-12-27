@@ -2,9 +2,11 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +33,8 @@ var (
 	remoteStatePath = ".gobackup-state"
 	// Waits between attempts to read the remote state
 	stateRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+	// The state can't be read, but it may not exist yet. The storage only creates it, and never replaces it.
+	errStateForbidden = errors.New("access to the state is forbidden")
 )
 
 type Cycler struct {
@@ -39,9 +43,11 @@ type Cycler struct {
 	isLoaded bool
 	// The remote state may exist but could not be read, so it must not be overwritten
 	isRemoteUnread bool
+	// The same, but it is allowed to create the remote state
+	isRemoteForbidden bool
 	// The package of this run
 	current Package
-	// Both are only set if the storage can download its state
+	// Both are only set if the storage can read its state
 	localFile string
 	pending   *pendingState
 }
@@ -157,15 +163,20 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 		}
 	}
 
-	// Use download method to get a presigned URL
-	url, err := storage.download(fullRemoteKey)
-	if err == nil && url != "" {
-		c.localFile = localFileFor(cyclerFileName, url)
+	location, read, err := stateReader(storage, fullRemoteKey)
+	if err == nil && location != "" {
+		c.localFile = localFileFor(cyclerFileName, location)
 		c.pending = loadPending(c.localFile)
-		remoteData, err := fetchState(url)
+		if _, ok := storage.(*GCS); ok && !hasLocalFile(cyclerFileName) {
+			// Earlier versions could not replace the state on GCS, only cyclerFileName is up to date.
+			// It does not say which bucket or path it is for, so only the first one gets it.
+			c.pending.addFromFile(cyclerFileName)
+		}
+		remoteData, err := fetchState(read)
 		if err != nil {
 			logger.Warnf("Failed to read remote cycler state: %v, falling back to local", err)
 			c.isRemoteUnread = true
+			c.isRemoteForbidden = errors.Is(err, errStateForbidden)
 		} else if len(remoteData) == 0 {
 			logger.Info("Remote cycler state not found, falling back to local")
 		} else if err := json.Unmarshal(remoteData, &c.packages); err != nil {
@@ -192,16 +203,29 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 	}
 }
 
-// fetchState downloads the remote state, and retries when the storage is unavailable.
+// stateReader returns where the remote state is, and a function that tries to read it once.
+// The location is empty if the storage can't read its state.
+func stateReader(storage Storage, remoteKey string) (location string, read func() ([]byte, error), err error) {
+	if gcs, ok := storage.(*GCS); ok {
+		location = fmt.Sprintf("gs://%s/%s", gcs.bucket, url.PathEscape(remoteKey))
+		return location, func() ([]byte, error) { return gcs.readState(remoteKey) }, nil
+	}
+
+	// Other storages give a presigned URL
+	location, err = storage.download(remoteKey)
+	return location, func() ([]byte, error) { return fetchStateOnce(location) }, err
+}
+
+// fetchState reads the remote state, and retries when the storage is unavailable.
 // It returns no data and no error if there is no state yet.
-func fetchState(url string) ([]byte, error) {
-	data, err := fetchStateOnce(url)
+func fetchState(read func() ([]byte, error)) ([]byte, error) {
+	data, err := read()
 	for _, delay := range stateRetryDelays {
-		if err == nil {
+		if err == nil || errors.Is(err, errStateForbidden) {
 			break
 		}
 		time.Sleep(delay)
-		data, err = fetchStateOnce(url)
+		data, err = read()
 	}
 	return data, err
 }
@@ -283,7 +307,7 @@ func (c *Cycler) saveRemote(storage Storage, cyclerFileName string, remoteStateK
 		}()
 	}
 
-	if c.isRemoteUnread {
+	if c.isRemoteUnread && !c.isRemoteForbidden {
 		logger.Warn("Save cycler state only locally, because the remote state could not be read and may hold more backups")
 		c.save(cyclerFileName)
 		return

@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/longbridgeapp/assert"
 	"github.com/spf13/viper"
@@ -41,11 +42,15 @@ type fakeGCS struct {
 	// loseReply answers the next upload with a 503, although it is stored.
 	loseReply bool
 	uploads   int
+	deletes   int
+	// readErrors are the answers to the next reads.
+	readErrors []int
+	path       string
 }
 
 func newFakeGCS(t *testing.T) *fakeGCS {
 	t.Helper()
-	g := &fakeGCS{t: t, files: map[string]string{}}
+	g := &fakeGCS{t: t, files: map[string]string{}, path: "backups"}
 	srv := httptest.NewTLSServer(g)
 	t.Cleanup(srv.Close)
 
@@ -60,6 +65,9 @@ func newFakeGCS(t *testing.T) *fakeGCS {
 		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "example.com"},
 	}
 	t.Setenv("STORAGE_EMULATOR_HOST", "")
+	originalDelays := stateRetryDelays
+	t.Cleanup(func() { stateRetryDelays = originalDelays })
+	stateRetryDelays = []time.Duration{0, 0}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	assert.NoError(t, err)
@@ -90,10 +98,16 @@ func (g *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.uploads++
 	case http.MethodDelete:
 		key = strings.TrimPrefix(r.URL.Path, "/storage/v1/b/b/o/")
-	case http.MethodGet: // signed URL
+		g.deletes++
+	case http.MethodGet: // by the client, or a signed URL
 		key = strings.TrimPrefix(r.URL.Path, "/b/")
-		if !g.isSigned(r) {
+		if r.Header.Get("Authorization") != "Bearer x" && !g.isSigned(r) {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if len(g.readErrors) != 0 {
+			w.WriteHeader(g.readErrors[0])
+			g.readErrors = g.readErrors[1:]
 			return
 		}
 	}
@@ -158,7 +172,7 @@ func (g *fakeGCS) readUpload(r *http.Request) (string, string) {
 func (g *fakeGCS) config() *viper.Viper {
 	v := viper.New()
 	v.Set("bucket", "b")
-	v.Set("path", "backups")
+	v.Set("path", g.path)
 	v.Set("credentials", g.credentials)
 	return v
 }
@@ -239,6 +253,11 @@ func TestGCS_keep_with_outdated_state(t *testing.T) {
 				assert.NoError(t, g.run(day(n), "backup", 3))
 			}
 			g.files["backups/"+testStateKey] = outdated
+			// They only wrote the local list to db.json
+			local, err := filepath.Glob(filepath.Join(cyclerPath, "db.*.json"))
+			assert.NoError(t, err)
+			assert.Equal(t, 1, len(local))
+			assert.NoError(t, os.Rename(local[0], filepath.Join(cyclerPath, "db.json")))
 
 			if container {
 				newContainer(t)
