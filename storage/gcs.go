@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"cloud.google.com/go/storage"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 	"golang.org/x/oauth2/google"
@@ -33,6 +35,8 @@ type GCS struct {
 	path    string
 	timeout time.Duration
 	client  *storage.Client
+	// Reading the cycler state was forbidden, so there may be one that must not be replaced
+	isStateForbidden bool
 }
 
 func (s *GCS) open() (err error) {
@@ -113,7 +117,13 @@ func (s *GCS) upload(fileKey string) (err error) {
 		defer f.Close()
 
 		progress := helper.NewProgressBar(logger, f)
-		object := s.client.Bucket(s.bucket).Object(remotePath).If(storage.Conditions{DoesNotExist: true})
+		// Replace an existing object, like the other storages do: the cycler state always has the same name.
+		// Without a precondition the client only retries when told to, which is safe as every try writes the same data.
+		object := s.client.Bucket(s.bucket).Object(remotePath).Retryer(storage.WithPolicy(storage.RetryAlways))
+		if s.isStateForbidden && filepath.Dir(key) == remoteStatePath {
+			// Only create the state, it may be one that could not be read
+			object = object.If(storage.Conditions{DoesNotExist: true})
+		}
 		writer := object.NewWriter(ctx)
 
 		if _, err = io.Copy(writer, progress.Reader); err != nil {
@@ -171,6 +181,41 @@ func (s *GCS) list(parent string) ([]FileItem, error) {
 // Generate a sign URL for download
 func (s *GCS) download(fileKey string) (string, error) {
 	return s.client.Bucket(s.bucket).SignedURL(fileKey, &storage.SignedURLOptions{
+		Method:  http.MethodGet,
 		Expires: time.Now().Add(time.Hour * 1),
 	})
+}
+
+// readState reads the cycler state at the full remote path.
+// It returns no data and no error if there is no state yet, and errStateForbidden
+// if there may be one.
+//
+// It does not use a signed URL, because credentials without a private key, like
+// those of the metadata server, may not be allowed to sign.
+func (s *GCS) readState(remotePath string) ([]byte, error) {
+	ctx := context.Background()
+	if s.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+	}
+
+	// fetchState does the retries
+	object := s.client.Bucket(s.bucket).Object(remotePath).Retryer(storage.WithPolicy(storage.RetryNever))
+	reader, err := object.NewReader(ctx)
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return nil, nil
+	}
+	var apiErr *googleapi.Error
+	if errors.As(err, &apiErr) && apiErr.Code == http.StatusForbidden {
+		// Also the answer for a missing object when listing is not allowed
+		s.isStateForbidden = true
+		return nil, errStateForbidden
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+
+	return io.ReadAll(reader)
 }
