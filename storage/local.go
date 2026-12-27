@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/gobackup/gobackup/helper"
@@ -23,6 +22,13 @@ type Local struct {
 
 func (s *Local) open() error {
 	s.path = s.viper.GetString("path")
+	if s.path == "" {
+		return fmt.Errorf("Local `path` is required")
+	}
+	// Related path
+	if !filepath.IsAbs(s.path) {
+		s.path = filepath.Join(s.model.WorkDir, s.path)
+	}
 	return helper.MkdirP(s.path)
 }
 
@@ -31,18 +37,17 @@ func (s *Local) close() {}
 func (s *Local) upload(fileKey string) (err error) {
 	logger := logger.Tag("Local")
 
-	// Related path
-	if !path.IsAbs(s.path) {
-		s.path = path.Join(s.model.WorkDir, s.path)
-	}
-
-	targetPath := path.Join(s.path, fileKey)
-	targetDir := path.Dir(targetPath)
+	// Not s.archivePath: the cycler state is another file than the backup.
+	// A directory is copied as a whole, s.fileKeys does not list its subdirectories.
+	sourcePath := filepath.Join(filepath.Dir(s.archivePath), fileKey)
+	targetPath := filepath.Join(s.path, fileKey)
+	targetDir := filepath.Dir(targetPath)
 	if err := helper.MkdirP(targetDir); err != nil {
 		logger.Errorf("failed to mkdir %q, %v", targetDir, err)
+		return err
 	}
 
-	_, err = helper.Exec("cp", "-a", s.archivePath, targetPath)
+	_, err = helper.Exec("cp", "-a", sourcePath, targetPath)
 	if err != nil {
 		return err
 	}

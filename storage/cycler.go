@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -133,6 +134,33 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 		return
 	}
 
+	// Local has no download URL, its state is a file in the storage path.
+	// Only used without a list of our own, e.g. in a new container: hosts that share
+	// a storage path each keep their own backups.
+	if local, ok := storage.(*Local); ok {
+		c.load(cyclerFileName)
+		if len(c.packages) > 0 {
+			return
+		}
+
+		var packages PackageList
+		remoteData, err := os.ReadFile(filepath.Join(local.path, remoteStateKey))
+		if err == nil {
+			err = json.Unmarshal(remoteData, &packages)
+		}
+		if err == nil {
+			logger.Info("Loaded cycler state from remote storage")
+			c.packages = packages
+			c.isLoaded = true
+			c.save(cyclerFileName)
+		} else if errors.Is(err, os.ErrNotExist) {
+			logger.Info("Remote cycler state not found")
+		} else {
+			logger.Warnf("Failed to read remote cycler state: %v", err)
+		}
+		return
+	}
+
 	// Prepend the storage path so the key matches what upload() writes.
 	// upload() does filepath.Join(s.path, fileKey) internally, but download()
 	// takes the full key as-is (it also serves the public Download API which
@@ -227,6 +255,10 @@ func (c *Cycler) saveRemote(storage Storage, cyclerFileName string, remoteStateK
 	if err != nil {
 		logger.Error("Marshal packages to cycler.json failed: ", err)
 		return
+	}
+
+	if err := helper.MkdirP(cyclerPath); err != nil {
+		logger.Errorf("Failed to mkdir cycler path %s: %v", cyclerPath, err)
 	}
 
 	// Create a temporary directory for the state file
