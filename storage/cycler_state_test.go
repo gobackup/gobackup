@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,9 +19,11 @@ import (
 
 // stateBucket is a small S3 server that answers the next reads with readErrors first.
 type stateBucket struct {
-	url        string
-	files      map[string]string
-	readErrors []int
+	url             string
+	path            string // the `path` option of the storage
+	files           map[string]string
+	readErrors      []int
+	failStateWrites bool
 }
 
 func newStateBucket(t *testing.T) *stateBucket {
@@ -37,9 +40,13 @@ func newStateBucket(t *testing.T) *stateBucket {
 }
 
 func (b *stateBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	key := strings.TrimPrefix(r.URL.Path, "/b/")
+	key := strings.ReplaceAll(strings.TrimPrefix(r.URL.Path, "/b/"), `\`, "/")
 	switch r.Method {
 	case http.MethodPut:
+		if b.failStateWrites && strings.Contains(key, remoteStatePath) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		b.files[key] = string(body)
 	case http.MethodDelete:
@@ -60,7 +67,7 @@ func (b *stateBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// run backs up days first to last with `keep: 3`, and returns the backups left.
+// run backs up days first to last with `keep: 3`, and returns the backups left in the path.
 func (b *stateBucket) run(t *testing.T, first, last int, container bool) string {
 	t.Helper()
 	for n := first; n <= last; n++ {
@@ -74,6 +81,7 @@ func (b *stateBucket) run(t *testing.T, first, last int, container bool) string 
 		v := viper.New()
 		v.Set("endpoint", b.url)
 		v.Set("bucket", "b")
+		v.Set("path", b.path)
 		v.Set("access_key_id", "x")
 		v.Set("secret_access_key", "x")
 		v.Set("max_retries", 0)
@@ -85,8 +93,8 @@ func (b *stateBucket) run(t *testing.T, first, last int, container bool) string 
 
 	keys := []string{}
 	for key := range b.files {
-		if !strings.HasPrefix(key, remoteStatePath) {
-			keys = append(keys, key)
+		if path.Dir(key) == path.Clean(b.path) {
+			keys = append(keys, path.Base(key))
 		}
 	}
 	sort.Strings(keys)
@@ -129,6 +137,74 @@ func TestCycler_unreadable_state_with_new_local_state(t *testing.T) {
 	}
 	assert.Equal(t, "02 03 04 05 06", b.run(t, 5, 6, false))
 	assert.Equal(t, "05 06 07", b.run(t, 7, 7, false))
+}
+
+func TestCycler_unwritable_state(t *testing.T) {
+	b := newStateBucket(t)
+	b.run(t, 1, 4, false)
+	b.failStateWrites = true
+	b.run(t, 5, 6, false)
+	b.failStateWrites = false
+	assert.Equal(t, "08 09 10", b.run(t, 7, 10, false))
+
+	pending, err := filepath.Glob(filepath.Join(cyclerPath, "*pending*"))
+	assert.NoError(t, err)
+	assert.Equal(t, 0, len(pending))
+}
+
+// Configs with the same model and storage name share the local state, but not the backups.
+func TestCycler_paths_with_shared_local_state(t *testing.T) {
+	for _, outage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outage=%v", outage), func(t *testing.T) {
+			b := newStateBucket(t)
+			left := map[string]string{}
+			for n := 1; n <= 8; n++ {
+				for _, p := range []string{"one", "two"} {
+					b.path = p
+					if outage && n == 5 && p == "one" {
+						b.readErrors = []int{503, 503, 503}
+					}
+					left[p] = b.run(t, n, n, false)
+				}
+			}
+			assert.Equal(t, "06 07 08", left["one"])
+			assert.Equal(t, "06 07 08", left["two"])
+		})
+	}
+}
+
+// The state of the first path does not exist yet when its second backup runs.
+func TestCycler_paths_with_failed_first_state_write(t *testing.T) {
+	b := newStateBucket(t)
+	b.path = "one"
+	b.failStateWrites = true
+	b.run(t, 1, 1, false)
+	b.failStateWrites = false
+	b.path = "two"
+	b.run(t, 2, 4, false)
+	b.path = "one"
+	assert.Equal(t, "01 05 06", b.run(t, 5, 6, false))
+}
+
+func TestCycler_local_state_of_earlier_version(t *testing.T) {
+	b := newStateBucket(t)
+	b.run(t, 1, 3, false)
+	state := b.files[remoteStatePath+"/db.json"]
+	delete(b.files, remoteStatePath+"/db.json")
+
+	cyclerPath = t.TempDir()
+	assert.NoError(t, os.WriteFile(filepath.Join(cyclerPath, "db.json"), []byte(state), 0600))
+	assert.Equal(t, "03 04 05", b.run(t, 4, 5, false))
+}
+
+func TestCycler_path_changed_and_changed_back(t *testing.T) {
+	b := newStateBucket(t)
+	b.path = "old"
+	b.run(t, 1, 5, false)
+	b.path = "new"
+	b.run(t, 6, 8, false)
+	b.path = "old"
+	assert.Equal(t, "04 05 09", b.run(t, 9, 9, false))
 }
 
 // Without permission to list, S3 answers 403 for a state that does not exist yet.

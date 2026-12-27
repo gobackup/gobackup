@@ -38,14 +38,20 @@ type Cycler struct {
 	isLoaded bool
 	// The remote state may exist but could not be read, so it must not be overwritten
 	isRemoteUnread bool
+	// The package of this run
+	current Package
+	// Both are only set if the storage can download its state
+	localFile string
+	pending   *pendingState
 }
 
 func (c *Cycler) add(fileKey string, fileKeys []string) {
-	c.packages = append(c.packages, Package{
+	c.current = Package{
 		FileKey:   fileKey,
 		FileKeys:  fileKeys,
 		CreatedAt: time.Now(),
-	})
+	}
+	c.packages = append(c.packages, c.current)
 }
 
 func (c *Cycler) shiftByKeep(keep int) (first *Package) {
@@ -123,6 +129,8 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 	// Use download method to get a presigned URL
 	url, err := storage.download(fullRemoteKey)
 	if err == nil && url != "" {
+		c.localFile = localFileFor(cyclerFileName, url)
+		c.pending = loadPending(c.localFile)
 		remoteData, err := fetchState(url)
 		if err != nil {
 			logger.Warnf("Failed to read remote cycler state: %v, falling back to local", err)
@@ -134,17 +142,23 @@ func (c *Cycler) loadRemote(storage Storage, cyclerFileName string, remoteStateK
 		} else {
 			logger.Info("Loaded cycler state from remote storage")
 			c.isLoaded = true
-			c.addLocalOnly(cyclerFileName)
+			c.packages = c.pending.mergeInto(c.packages)
 			// Also save to local for faster access next time
-			c.save(cyclerFileName)
+			c.save(c.localFile)
 			return
 		}
 	} else if err != nil {
 		logger.Infof("Remote cycler state not found or unavailable: %v, falling back to local", err)
 	}
 
-	// Fall back to local state
+	// Fall back to local state, earlier versions only wrote cyclerFileName
+	if c.localFile != "" && (helper.IsExistsPath(c.localFile) || !helper.IsExistsPath(cyclerFileName)) {
+		cyclerFileName = c.localFile
+	}
 	c.load(cyclerFileName)
+	if c.pending != nil && !c.isRemoteUnread {
+		c.packages = c.pending.mergeInto(c.packages)
+	}
 }
 
 // fetchState downloads the remote state, and retries when the storage is unavailable.
@@ -177,29 +191,6 @@ func fetchStateOnce(url string) ([]byte, error) {
 	}
 	// Not only 404: S3 answers 403 for a missing key when listing is not allowed
 	return nil, nil
-}
-
-// addLocalOnly adds the packages of earlier runs that could only save their state locally.
-func (c *Cycler) addLocalOnly(cyclerFileName string) {
-	data, err := os.ReadFile(cyclerFileName)
-	if err != nil {
-		return
-	}
-	var local PackageList
-	if err := json.Unmarshal(data, &local); err != nil {
-		return
-	}
-
-	var newest time.Time
-	if n := len(c.packages); n != 0 {
-		newest = c.packages[n-1].CreatedAt
-	}
-	for _, pkg := range local {
-		// An older one that is not in the remote state was already removed
-		if pkg.CreatedAt.After(newest) {
-			c.packages = append(c.packages, pkg)
-		}
-	}
 }
 
 func (c *Cycler) load(cyclerFileName string) {
@@ -244,6 +235,21 @@ func (c *Cycler) saveRemote(storage Storage, cyclerFileName string, remoteStateK
 	if storage == nil {
 		logger.Error("Failed save to remote because storage is nil")
 		return
+	}
+
+	if c.localFile != "" {
+		cyclerFileName = c.localFile
+	}
+
+	isSaved := false
+	if c.pending != nil {
+		defer func() {
+			if isSaved {
+				c.pending.remove()
+			} else {
+				c.pending.addAndSave(c.current)
+			}
+		}()
 	}
 
 	if c.isRemoteUnread {
@@ -295,6 +301,7 @@ func (c *Cycler) saveRemote(storage Storage, cyclerFileName string, remoteStateK
 						logger.Warnf("Failed to save cycler state to remote storage: %v", err)
 					} else {
 						logger.Info("Saved cycler state to remote storage")
+						isSaved = true
 					}
 
 					base.archivePath = originalArchivePath
