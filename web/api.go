@@ -77,13 +77,6 @@ func StartHTTP(version string) (err error) {
 
 	r := setupRouter(version)
 
-	// Enable baseAuth
-	if len(config.Web.Username) > 0 && len(config.Web.Password) > 0 {
-		r.Use(gin.BasicAuth(gin.Accounts{
-			config.Web.Username: config.Web.Password,
-		}))
-	}
-
 	fe, _ := fs.Sub(staticFS, "dist")
 	embedFs := embedFileSystem{http.FS(fe), true}
 	r.Use(static.Serve("/", embedFs))
@@ -120,6 +113,13 @@ func setupRouter(version string) *gin.Engine {
 		})
 
 	})
+
+	// Only the routes added after this ask for the password, `/status` and `/metrics` stay open.
+	if len(config.Web.Username) > 0 && len(config.Web.Password) > 0 {
+		r.Use(gin.BasicAuth(gin.Accounts{
+			config.Web.Username: config.Web.Password,
+		}))
+	}
 
 	group := r.Group("/api")
 	group.GET("/config", getConfig)
