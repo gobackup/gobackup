@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/aws/aws-sdk-go/aws/credentials"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3"
@@ -337,7 +339,13 @@ func (s *S3) delete(fileKey string) (err error) {
 		Key:    aws.String(remotePath),
 	}
 	_, err = s.client.S3.DeleteObject(input)
-	return
+
+	// AWS reports success for a missing key, some compatible services may return 404
+	var reqErr awserr.RequestFailure
+	if errors.As(err, &reqErr) && reqErr.StatusCode() == http.StatusNotFound && reqErr.Code() != s3.ErrCodeNoSuchBucket {
+		return nil
+	}
+	return err
 }
 
 // List the objects in the bucket with the prefix = parent

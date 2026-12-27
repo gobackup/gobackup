@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -132,7 +133,7 @@ func (s *GCS) delete(fileKey string) (err error) {
 	if !strings.HasSuffix(fileKey, "/") {
 		remotePath := filepath.Join(s.path, fileKey)
 		object := s.client.Bucket(s.bucket).Object(remotePath)
-		if err = object.Delete(context.Background()); err != nil {
+		if err = object.Delete(context.Background()); err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
 			return fmt.Errorf("GCS failed to delete file %q, %v", remotePath, err)
 		}
 	}

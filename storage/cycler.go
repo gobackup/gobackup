@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,26 +68,56 @@ func (c *Cycler) run(storage Storage, fileKey string, fileKeys []string, keep in
 		return
 	}
 
+	var failed PackageList
 	for {
 		pkg := c.shiftByKeep(keep)
 		if pkg == nil {
 			break
 		}
 
+		isFailed := false
 		fk := pkg.FileKey
 		if len(pkg.FileKeys) != 0 && !strings.HasSuffix(fk, "/") {
 			fk += "/"
 		}
 		for _, k := range append(pkg.FileKeys, fk) {
+			// Names can repeat, depending on `filename_format`
+			if c.isInUse(k) {
+				logger.Warnf("Skip remove %s: a newer backup has the same name", k)
+				continue
+			}
+
 			// deletePackage() should handle directory case which has `/` suffix
 			err := deletePackage(k)
 			if err != nil {
 				logger.Warnf("Remove %s failed: %v", k, err)
+				// Only files are worth a retry, a directory left behind may hold files that are not ours
+				if len(pkg.FileKeys) == 0 || k != fk {
+					isFailed = true
+				}
 			} else {
 				logger.Info("Removed", k)
 			}
 		}
+
+		if isFailed {
+			failed = append(failed, *pkg)
+		}
 	}
+
+	// Back to the front as the oldest, so the next run tries them again
+	c.packages = append(failed, c.packages...)
+}
+
+// isInUse reports whether a package still in the list has this file or directory.
+func (c *Cycler) isInUse(key string) bool {
+	key = strings.TrimSuffix(key, "/")
+	for _, pkg := range c.packages {
+		if strings.TrimSuffix(pkg.FileKey, "/") == key || slices.Contains(pkg.FileKeys, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadRemote tries to load cycler state from remote storage first,
