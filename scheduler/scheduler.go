@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -64,8 +63,6 @@ func Start() error {
 
 	mycron = gocron.NewScheduler(time.Local)
 
-	mu := sync.Mutex{}
-
 	for _, modelConfig := range config.Models {
 		if !modelConfig.Schedule.Enabled {
 			continue
@@ -88,7 +85,6 @@ func Start() error {
 		}
 
 		if _, err := scheduler.Do(func(modelConfig config.ModelConfig) {
-			defer mu.Unlock()
 			logger := superlogger.Tag(fmt.Sprintf("Scheduler: %s", modelConfig.Name))
 
 			logger.Info("Performing...")
@@ -96,7 +92,6 @@ func Start() error {
 			m := model.Model{
 				Config: modelConfig,
 			}
-			mu.Lock()
 			if err := m.Perform(); err != nil {
 				logger.Errorf("Failed to perform: %s", err.Error())
 			}
