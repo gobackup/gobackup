@@ -129,6 +129,10 @@ func runModel(model config.ModelConfig, dbConfig config.SubConfig) (err error) {
 		}
 	} else {
 		logger.Info("Dump succeeded")
+		if len(afterScript) != 0 && onExit == "failure" {
+			logger.Info("on_exit is failure, skip run after_script")
+			return
+		}
 	}
 
 	// after perform
