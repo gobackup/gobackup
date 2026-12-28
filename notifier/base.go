@@ -25,7 +25,7 @@ var (
 	notifyTypeFailure = 2
 )
 
-func newNotifier(name string, config config.SubConfig) (Notifier, *Base, error) {
+func newNotifier(name string, config config.SubConfig, notifyType int) (Notifier, *Base, error) {
 	base := &Base{
 		viper: config.Viper,
 		Name:  name,
@@ -62,6 +62,8 @@ func newNotifier(name string, config config.SubConfig) (Notifier, *Base, error) 
 		return NewSES(base), base, nil
 	case "resend":
 		return NewResend(base), base, nil
+	case "wxpusher":
+		return newWxPusher(base, notifyType), base, nil
 	case "wxwork":
 		return NewWxWork(base), base, nil
 	case "googlechat":
@@ -78,7 +80,7 @@ func notify(model config.ModelConfig, title, message string, notifyType int) {
 
 	logger.Infof("Running %d Notifiers", len(model.Notifiers))
 	for name, config := range model.Notifiers {
-		notifier, base, err := newNotifier(name, config)
+		notifier, base, err := newNotifier(name, config, notifyType)
 		if err != nil {
 			logger.Error(err)
 			continue

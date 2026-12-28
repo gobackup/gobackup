@@ -89,6 +89,26 @@ Send notification when backup has success or failed.
 - AWS SES
 - Postmark
 - SendGrid
+- WxPusher (personal backup status)
+
+To receive failed backup alerts on your phone, add the following under an existing model.
+Copy a Simple Push Token (SPT) from the WxPusher app under **我的 → SPT** and set
+`WXPUSHER_SPT` in the environment of the process running GoBackup.
+
+```yaml
+notifiers:
+  phone:
+    type: wxpusher
+    spt: "${WXPUSHER_SPT}"
+    label: nightly
+    on_success: false
+    on_failure: true
+```
+
+Set `on_success: true` to also receive completion alerts. Each alert contains the backup
+outcome and an optional public label (1–32 letters, digits, spaces or hyphens).
+Model names, archive paths and error details stay out of the message.
+Check the app to confirm delivery and use the GoBackup log to diagnose failures.
 
 ## Installation
 
