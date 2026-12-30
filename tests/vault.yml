@@ -1,0 +1,14 @@
+models:
+  test:
+    schedule:
+      every: "10s"
+    storages:
+      local:
+        type: local
+        keep: 10
+        path: /tmp/gobackup
+    databases:
+      vault-test:
+        type: vault
+        endpoint: http://127.0.0.1:8200
+        token: $VAULT_TOKEN

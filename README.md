@@ -48,6 +48,7 @@ https://gobackup.github.io
 - MariaDB
 - etcd
 - Firebird
+- [HashiCorp Vault](https://developer.hashicorp.com/vault) - Integrated storage (raft) only
 
 ### Storages
 
