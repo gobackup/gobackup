@@ -3,6 +3,7 @@ package compressor
 import (
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/gobackup/gobackup/helper"
 )
@@ -40,12 +41,11 @@ func (tar *Tar) options() (opts []string) {
 	if !useCompressProgram {
 		opts = append(opts, "-a")
 	}
-	opts = append(opts, "-cf")
 
-	args := tar.viper.GetString("args")
-	if len(args) > 0 {
-		opts = append(opts, args)
-	}
+	// Extra args must come before `-cf`, because `-cf` takes the archive file
+	// name as its argument. Split them so that multiple flags are separate args.
+	opts = append(opts, strings.Fields(tar.viper.GetString("args"))...)
+	opts = append(opts, "-cf")
 
 	return
 }
