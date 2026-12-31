@@ -43,5 +43,11 @@ func Test_Mail(t *testing.T) {
 	assert.Equal(t, "smtp.myhost.com:587", mail.getAddr())
 
 	body := mail.buildBody("This is title", "This is body")
-	assert.Equal(t, "Content-Transfer-Encoding: base64\nContent-Type: text/plain; charset=\"utf-8\"\nFrom: from@myhost.com\nSubject: This is title\nTo: to@myhost.com,to1@myhost.com\nVGhpcyBpcyBib2R5", body)
+	assert.Equal(t, "Content-Transfer-Encoding: base64\r\n"+
+		"Content-Type: text/plain; charset=\"utf-8\"\r\n"+
+		"From: from@myhost.com\r\n"+
+		"Subject: This is title\r\n"+
+		"To: to@myhost.com,to1@myhost.com\r\n"+
+		"\r\n"+
+		"VGhpcyBpcyBib2R5", body)
 }

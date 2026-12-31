@@ -74,7 +74,7 @@ func (s Mail) buildBody(title string, message string) string {
 		headerTexts = append(headerTexts, fmt.Sprintf("%s: %s", k, headers[k]))
 	}
 
-	return fmt.Sprintf("%s\n%s", strings.Join(headerTexts, "\n"), base64.StdEncoding.EncodeToString([]byte(message)))
+	return fmt.Sprintf("%s\r\n\r\n%s", strings.Join(headerTexts, "\r\n"), base64.StdEncoding.EncodeToString([]byte(message)))
 }
 
 func (s *Mail) notify(title string, message string) error {
