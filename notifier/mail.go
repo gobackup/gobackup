@@ -67,12 +67,31 @@ func (s Mail) getAuth(ext string) smtp.Auth {
 			case "LOGIN":
 				return &loginAuth{username: s.username, password: s.password}
 			case "CRAM-MD5":
-				return smtp.CRAMMD5Auth(s.username, s.password)
+				return &cramMD5Auth{auth: smtp.CRAMMD5Auth(s.username, s.password)}
 			}
 		}
 	}
 
-	return nil
+	// Fall back to PLAIN when the server advertises none of the mechanisms
+	// above, as earlier versions always used PLAIN.
+	return smtp.PlainAuth("", s.username, s.password, s.host)
+}
+
+// cramMD5Auth implements AUTH CRAM-MD5 and, like smtp.PlainAuth and loginAuth,
+// refuses to authenticate on an unencrypted connection to a remote host.
+type cramMD5Auth struct {
+	auth smtp.Auth
+}
+
+func (a *cramMD5Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && !isLocalhost(server.Name) {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	return a.auth.Start(server)
+}
+
+func (a *cramMD5Auth) Next(fromServer []byte, more bool) ([]byte, error) {
+	return a.auth.Next(fromServer, more)
 }
 
 // loginAuth implements the AUTH LOGIN mechanism. The username and password are
@@ -171,11 +190,7 @@ func (s *Mail) send(msg []byte) error {
 		if !ok {
 			return errors.New("smtp: server doesn't support AUTH")
 		}
-		auth := s.getAuth(ext)
-		if auth == nil {
-			return fmt.Errorf("smtp: server doesn't support a compatible AUTH mechanism: %s", ext)
-		}
-		if err = client.Auth(auth); err != nil {
+		if err = client.Auth(s.getAuth(ext)); err != nil {
 			return err
 		}
 	}

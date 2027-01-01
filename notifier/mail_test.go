@@ -74,8 +74,41 @@ func Test_Mail_GetAuth(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, "CRAM-MD5", mech)
 
-	assert.Nil(t, mail.getAuth("XOAUTH2"))
-	assert.Nil(t, mail.getAuth(""))
+	auth = mail.getAuth("XOAUTH2")
+	assert.NotNil(t, auth)
+	mech, _, err = auth.Start(server)
+	assert.Nil(t, err)
+	assert.Equal(t, "PLAIN", mech)
+
+	auth = mail.getAuth("")
+	assert.NotNil(t, auth)
+	mech, _, err = auth.Start(server)
+	assert.Nil(t, err)
+	assert.Equal(t, "PLAIN", mech)
+}
+
+func Test_CramMD5Auth(t *testing.T) {
+	mail := &Mail{username: "user@myhost.com", password: "this-is-password", host: "smtp.myhost.com"}
+
+	auth := mail.getAuth("CRAM-MD5")
+	assert.NotNil(t, auth)
+
+	mech, resp, err := auth.Start(&smtp.ServerInfo{Name: "smtp.myhost.com", TLS: false})
+	assert.NotNil(t, err)
+	assert.Empty(t, mech)
+	assert.Nil(t, resp)
+
+	auth = mail.getAuth("CRAM-MD5")
+	mech, resp, err = auth.Start(&smtp.ServerInfo{Name: "localhost", TLS: false})
+	assert.Nil(t, err)
+	assert.Equal(t, "CRAM-MD5", mech)
+	assert.Nil(t, resp)
+
+	auth = mail.getAuth("CRAM-MD5")
+	mech, resp, err = auth.Start(&smtp.ServerInfo{Name: "smtp.myhost.com", TLS: true})
+	assert.Nil(t, err)
+	assert.Equal(t, "CRAM-MD5", mech)
+	assert.Nil(t, resp)
 }
 
 func Test_LoginAuth(t *testing.T) {
@@ -140,7 +173,8 @@ func startFakeSMTP(t *testing.T, authExt string) (host, port string, results <-c
 			if err != nil {
 				break
 			}
-			cmd := strings.ToUpper(strings.TrimSpace(line))
+			raw := strings.TrimSpace(line)
+			cmd := strings.ToUpper(raw)
 			switch {
 			case strings.HasPrefix(cmd, "EHLO"), strings.HasPrefix(cmd, "HELO"):
 				write("250-localhost")
@@ -149,6 +183,17 @@ func startFakeSMTP(t *testing.T, authExt string) (host, port string, results <-c
 				} else {
 					write("250 OK")
 				}
+			case strings.HasPrefix(cmd, "AUTH PLAIN"):
+				parts := strings.Fields(raw)
+				if len(parts) >= 3 {
+					b, _ := base64.StdEncoding.DecodeString(parts[2])
+					fields := strings.Split(string(b), "\x00")
+					if len(fields) == 3 {
+						res.username = fields[1]
+						res.password = fields[2]
+					}
+				}
+				write("235 2.7.0 Authentication successful")
 			case cmd == "AUTH LOGIN":
 				write("334 VXNlcm5hbWU6")
 				l, _ := r.ReadString('\n')
@@ -218,8 +263,8 @@ func Test_Mail_NotifyWithLoginAuth(t *testing.T) {
 	assert.Contains(t, res.data, base64.StdEncoding.EncodeToString([]byte("This is body")))
 }
 
-func Test_Mail_NotifyWithUnsupportedAuth(t *testing.T) {
-	host, port, _, stop := startFakeSMTP(t, "XOAUTH2")
+func Test_Mail_NotifyWithPlainFallback(t *testing.T) {
+	host, port, results, stop := startFakeSMTP(t, "XOAUTH2")
 	defer stop()
 
 	mail := &Mail{
@@ -232,6 +277,10 @@ func Test_Mail_NotifyWithUnsupportedAuth(t *testing.T) {
 	}
 
 	err := mail.notify("This is title", "This is body")
-	assert.NotNil(t, err)
-	assert.Contains(t, err.Error(), "compatible AUTH mechanism")
+	assert.Nil(t, err)
+
+	res := <-results
+	assert.Equal(t, "user@myhost.com", res.username)
+	assert.Equal(t, "this-is-password", res.password)
+	assert.Contains(t, res.data, "Subject: This is title")
 }
