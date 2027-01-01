@@ -89,6 +89,10 @@ Send notification when backup has success or failed.
 - AWS SES
 - Postmark
 - SendGrid
+- Resend
+- WeChat Work
+- Google Chat
+- [Healthchecks](https://healthchecks.io) (hosted, self-hosted or any service with the same ping URLs)
 
 ## Installation
 
