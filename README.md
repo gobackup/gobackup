@@ -89,6 +89,10 @@ Send notification when backup has success or failed.
 - AWS SES
 - Postmark
 - SendGrid
+- Resend
+- WeChat Work
+- Google Chat
+- Healthchecks (healthchecks.io, self-hosted Healthchecks, or any compatible ping URL such as [Heartbell](https://heartbell.dev/?ref=gobackup-docs))
 
 ## Installation
 
