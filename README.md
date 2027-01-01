@@ -92,7 +92,7 @@ Send notification when backup has success or failed.
 - Resend
 - WeChat Work
 - Google Chat
-- Healthchecks (healthchecks.io, self-hosted Healthchecks, or any compatible ping URL such as [Heartbell](https://heartbell.dev/?ref=gobackup-docs))
+- [Healthchecks](https://healthchecks.io) (hosted, self-hosted or any service with the same ping URLs)
 
 ## Installation
 
